@@ -105,8 +105,18 @@ class SecureCredentialManager:
                 with open(self.credentials_file, 'rb') as f:
                     encrypted_data = f.read()
                     if encrypted_data:
-                        decrypted_data = cipher.decrypt(encrypted_data)
-                        credentials = json.loads(decrypted_data.decode())
+                        try:
+                            decrypted_data = cipher.decrypt(encrypted_data)
+                            credentials = json.loads(decrypted_data.decode())
+                        except Exception as decrypt_error:
+                            # If decryption fails, the file was encrypted with a different password
+                            logger.warning(f"Could not decrypt existing credentials (wrong password?). Creating new credentials file.")
+                            # Back up the old file
+                            import shutil
+                            backup_path = str(self.credentials_file) + '.backup'
+                            shutil.copy2(self.credentials_file, backup_path)
+                            logger.info(f"Old credentials backed up to: {backup_path}")
+                            credentials = {}
             
             # Add new credential
             if service not in credentials:
@@ -123,6 +133,9 @@ class SecureCredentialManager:
             
         except Exception as e:
             logger.error(f"Failed to store credential: {e}")
+            # Provide more helpful error message
+            if "decrypt" in str(e).lower():
+                raise ValueError("Incorrect master password or corrupted credentials file")
             raise
     
     def get_credential(self, service: str, credential_type: str) -> Optional[str]:
@@ -146,6 +159,9 @@ class SecureCredentialManager:
             
         except Exception as e:
             logger.error(f"Failed to retrieve credential: {e}")
+            # Don't return None for decryption errors, let them bubble up
+            if "decrypt" in str(e).lower():
+                raise ValueError("Incorrect master password or corrupted credentials file")
             return None
     
     def migrate_from_config(self, config: Dict[str, Any]) -> None:

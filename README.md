@@ -44,13 +44,18 @@ pip3 install -r requirements.txt
 
 ### 2. Security Setup (REQUIRED FIRST TIME)
 ```bash
-# Migrate credentials from insecure config.json
-python3 migrate_credentials.py
+# Set up WiGLE API token (optional, for SSID geolocation)
+python3 wigle_manager.py --setup
+
+# Or migrate existing credentials from config.json
+python3 wigle_manager.py --migrate
 
 # Verify security hardening
 python3 chasing_your_tail.py
 # Should show: "🔒 SECURE MODE: All SQL injection vulnerabilities have been eliminated!"
 ```
+
+**📚 See [WIGLE_SETUP.md](WIGLE_SETUP.md) for detailed WiGLE configuration instructions**
 
 ### 3. Configure System
 Edit `config.json` with your paths and settings:
@@ -58,6 +63,7 @@ Edit `config.json` with your paths and settings:
 - Log and ignore list directories
 - Time window configurations
 - Geographic search boundaries
+- **Note**: API keys should NOT be in config.json (use `wigle_manager.py` instead)
 
 ## Usage
 

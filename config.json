@@ -4,8 +4,8 @@
     "log_dir": "logs",
     "kismet_logs": "/home/kali/kismet_logs/*.kismet",
     "ignore_lists": {
-      "mac": "mac_list.json",
-      "ssid": "ssid_list.json"
+      "mac": "mac_list.py",
+      "ssid": "ssid_list.py"
     }
   },
   "timing": {
@@ -41,8 +41,5 @@
     "daily_keep": 7,
     "weekly_keep": 4,
     "max_logs": 50
-  },
-  "api_keys": {
-   "wigle": "47bb2a8f3bce896e38eeaa92e31c9893"
   }
 }

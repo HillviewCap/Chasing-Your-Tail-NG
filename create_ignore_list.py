@@ -53,13 +53,19 @@ def grab_all_probes(con):
     cursorObj.execute("SELECT devmac, type, device FROM devices") 
     rows = cursorObj.fetchall()
     for row in rows:
-        raw_device_json = json.loads(row[2])
-        if 'dot11.probedssid.ssid' in str(row):
-            ssid_probed_for = raw_device_json["dot11.device"]["dot11.device.last_probed_ssid_record"]["dot11.probedssid.ssid"] ### Grabbed SSID Probed for
-            if ssid_probed_for == '':
-                pass
-            else:
-                non_alert_ssid_list.append(ssid_probed_for)
+        try:
+            raw_device_json = json.loads(row[2])
+            # Check if the JSON structure contains the expected keys
+            if 'dot11.device' in raw_device_json:
+                if 'dot11.device.last_probed_ssid_record' in raw_device_json['dot11.device']:
+                    probe_record = raw_device_json['dot11.device']['dot11.device.last_probed_ssid_record']
+                    if 'dot11.probedssid.ssid' in probe_record:
+                        ssid_probed_for = probe_record['dot11.probedssid.ssid']
+                        if ssid_probed_for and ssid_probed_for not in non_alert_ssid_list:
+                            non_alert_ssid_list.append(ssid_probed_for)
+        except (KeyError, TypeError, json.JSONDecodeError):
+            # Skip devices that don't have probe information or malformed JSON
+            pass
 
 grab_all_probes(con)
 

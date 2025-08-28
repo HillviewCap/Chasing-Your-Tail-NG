@@ -1,0 +1,1 @@
+non_alert_ssid_list = ['HomeWIFI_01', 'Home_IoT']

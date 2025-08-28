@@ -4,6 +4,8 @@ import json
 import pathlib
 import glob
 import re
+import sys
+import os
 from datetime import datetime
 import requests
 import sqlite3
@@ -20,7 +22,9 @@ class ProbeAnalyzer:
         # Get WiGLE API key from secure storage
         self.wigle_api_key = credential_manager.get_wigle_token()
         if not self.wigle_api_key and not local_only:
-            print("⚠️  No WiGLE API token found in secure storage. Use --local for offline analysis.")
+            print("⚠️  No WiGLE API token found in secure storage.")
+            print("   Run 'python3 wigle_manager.py --setup' to configure your token")
+            print("   Or use --local for offline analysis without WiGLE lookups")
         self.probes = {}  # Dictionary to store probe requests {ssid: [timestamps]}
         self.local_only = local_only  # New flag for local search only
         
@@ -172,12 +176,24 @@ def main():
         print("Run Chasing Your Tail first to generate some logs.")
         return
 
-    # Check WiGLE configuration
-    if not config.get('api_keys', {}).get('wigle'):
-        print("\nNote: WiGLE API key not configured.")
-        print("To enable WiGLE lookups:")
-        print("1. Get an API key from wigle.net")
-        print("2. Add it to config.json under api_keys->wigle")
+    # Check WiGLE configuration in secure storage
+    wigle_token = credential_manager.get_wigle_token()
+    if not wigle_token:
+        # Also check for old config.json location
+        if config.get('api_keys', {}).get('wigle'):
+            print("\n⚠️  WiGLE token found in config.json (INSECURE!)")
+            print("Run: python3 wigle_manager.py --migrate")
+            print("to move it to secure storage\n")
+        else:
+            print("\n📡 WiGLE API Integration")
+            print("=" * 40)
+            print("WiGLE lookups provide location data for SSIDs.")
+            print("To enable WiGLE integration:")
+            print("\n1. Get a free API key from https://wigle.net")
+            print("2. Run: python3 wigle_manager.py --setup")
+            print("3. Enter your WiGLE credentials when prompted")
+            print("\nOr continue with --local for offline analysis")
+            print("=" * 40)
     
     parser = argparse.ArgumentParser(description='Analyze probe requests and query WiGLE')
     parser.add_argument('--wigle', action='store_true', 
@@ -201,6 +217,20 @@ def main():
         
     # Default to local_only=True unless --wigle is specified
     use_wigle = args.wigle or args.local  # Keep --local for backwards compatibility
+    
+    # If user wants WiGLE but no token is configured, offer to set it up
+    if use_wigle and not credential_manager.get_wigle_token():
+        print("\n❌ WiGLE API requested but no token configured")
+        setup = input("Would you like to set up your WiGLE token now? (y/n): ").lower()
+        if setup == 'y':
+            print("\nStarting WiGLE token setup...")
+            os.system('python3 wigle_manager.py --setup')
+            print("\nPlease run the probe analyzer again after setup completes.")
+            sys.exit(0)
+        else:
+            print("Continuing with local analysis only...")
+            use_wigle = False
+    
     analyzer = ProbeAnalyzer(local_only=not use_wigle, days_back=days_back)
     
     if use_wigle:

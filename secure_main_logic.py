@@ -17,6 +17,12 @@ class SecureCYTMonitor:
         self.log_file = log_file
         self.time_manager = SecureTimeWindows(config)
         
+        # Log ignore list stats
+        logger.info(f"Initialized with {len(self.ignore_list)} MACs in ignore list")
+        logger.info(f"Initialized with {len(self.ssid_ignore_list)} SSIDs in ignore list")
+        print(f"📋 Loaded {len(self.ignore_list)} MACs in ignore list")
+        print(f"📋 Loaded {len(self.ssid_ignore_list)} SSIDs in ignore list")
+        
         # Initialize tracking lists
         self.past_five_mins_macs: Set[str] = set()
         self.five_ten_min_ago_macs: Set[str] = set()
@@ -83,11 +89,29 @@ class SecureCYTMonitor:
     
     def _filter_macs(self, mac_list: List[str]) -> Set[str]:
         """Filter MAC addresses against ignore list"""
-        return {mac.upper() for mac in mac_list if mac.upper() not in self.ignore_list}
+        filtered = set()
+        ignored_count = 0
+        for mac in mac_list:
+            if mac.upper() not in self.ignore_list:
+                filtered.add(mac.upper())
+            else:
+                ignored_count += 1
+        if ignored_count > 0:
+            logger.info(f"Filtered out {ignored_count} MACs from ignore list")
+        return filtered
     
     def _filter_ssids(self, ssid_list: List[str]) -> Set[str]:
         """Filter SSIDs against ignore list"""
-        return {ssid for ssid in ssid_list if ssid and ssid not in self.ssid_ignore_list}
+        filtered = set()
+        ignored_count = 0
+        for ssid in ssid_list:
+            if ssid and ssid not in self.ssid_ignore_list:
+                filtered.add(ssid)
+            elif ssid in self.ssid_ignore_list:
+                ignored_count += 1
+        if ignored_count > 0:
+            logger.info(f"Filtered out {ignored_count} SSIDs from ignore list")
+        return filtered
     
     def _log_initialization_stats(self) -> None:
         """Log initialization statistics"""
@@ -154,7 +178,10 @@ class SecureCYTMonitor:
                 return
             
             ssid = probe_record.get('dot11.probedssid.ssid', '')
-            if not ssid or ssid in self.ssid_ignore_list:
+            if not ssid:
+                return
+            if ssid in self.ssid_ignore_list:
+                logger.debug(f"Ignoring SSID probe '{ssid}' from {mac} (in ignore list)")
                 return
             
             # Log the probe
@@ -191,6 +218,7 @@ class SecureCYTMonitor:
     def _process_mac_tracking(self, mac: str) -> None:
         """Process MAC address tracking"""
         if mac.upper() in self.ignore_list:
+            logger.debug(f"Ignoring MAC {mac} (in ignore list)")
             return
         
         # Check against historical lists
