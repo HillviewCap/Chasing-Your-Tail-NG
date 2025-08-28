@@ -2,10 +2,10 @@
   "paths": {
     "base_dir": ".",
     "log_dir": "logs",
-    "kismet_logs": "/home/matt/kismet_logs/*.kismet",
+    "kismet_logs": "/home/kali/kismet_logs/*.kismet",
     "ignore_lists": {
-      "mac": "mac_list.py",
-      "ssid": "ssid_list.py"
+      "mac": "mac_list.json",
+      "ssid": "ssid_list.json"
     }
   },
   "timing": {
@@ -23,5 +23,26 @@
     "lat_max": 37.0,
     "lon_min": -114.8,
     "lon_max": -109.0
+  },
+  "network_backup": {
+    "enabled": true,
+    "share_type": "smb",
+    "share_path": "//10.0.10.9/cyt-backup",
+    "credentials_file": ".cyt_backup_credentials",
+    "bandwidth_limit": 0,
+    "backup_interval_minutes": 60,
+    "remote_processing": {
+      "enabled": true,
+      "check_interval": 300
+    }
+  },
+  "backup_log_retention": {
+    "hourly_keep": 24,
+    "daily_keep": 7,
+    "weekly_keep": 4,
+    "max_logs": 50
+  },
+  "api_keys": {
+   "wigle": "47bb2a8f3bce896e38eeaa92e31c9893"
   }
 }

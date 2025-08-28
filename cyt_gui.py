@@ -508,13 +508,28 @@ class CYTGui:
                 self.log_message(f"❌ Error deleting ignore lists: {e}")
                 
     def run_cyt_threaded(self):
-        """Run CYT in background"""
+        """Run CYT in background or stop if running"""
         if 'cyt' in self.running_processes:
-            self.log_message("⚠️ CYT is already running!")
+            # Stop the running process
+            try:
+                process = self.running_processes['cyt']
+                process.terminate()
+                self.log_message("🛑 Stopping Chasing Your Tail...")
+                # Give it a moment to terminate gracefully
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()  # Force kill if it doesn't stop
+                    self.log_message("⚠️ Force stopping CYT process")
+                del self.running_processes['cyt']
+                self.log_message("✅ CYT stopped successfully")
+                self.run_cyt_btn.config(state='normal', text='🚀 START\nCHASING YOUR TAIL', bg='#ff6b35')
+            except Exception as e:
+                self.log_message(f"❌ Error stopping CYT: {e}")
             return
             
         self.log_message("🚀 Starting Chasing Your Tail...")
-        self.run_cyt_btn.config(state='disabled', text='🔄 RUNNING...', bg='#ffaa00')
+        self.run_cyt_btn.config(state='disabled', text='🔄 STARTING...', bg='#ffaa00')
         threading.Thread(target=self._run_cyt_background, daemon=True).start()
         
     def _run_cyt_background(self):
@@ -536,6 +551,9 @@ class CYTGui:
             
             self.running_processes['cyt'] = process
             self.log_message("✅ CYT process started successfully")
+            
+            # Update button to show it can be stopped
+            self.run_cyt_btn.config(state='normal', text='🛑 STOP\nCHASING YOUR TAIL', bg='#dc3545')
             
             # Read output in real-time
             for line in process.stdout:

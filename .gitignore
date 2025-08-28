@@ -1,0 +1,106 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environment
+venv/
+ENV/
+env/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Security and Credentials
+secure_credentials/
+.encryption_key
+encrypted_credentials.json
+.cyt_backup_credentials
+config_backup.json
+config_sanitized.json
+*.key
+*.pem
+*.crt
+
+# Logs
+logs/
+*.log
+backup_logs/
+analysis_logs/
+cyt_security.log
+surveillance_analysis.log
+
+# Reports and Output
+reports/
+surveillance_reports/
+kml_files/
+*.kml
+*.html
+*.md
+!README.md
+!CLAUDE.md
+!NETWORK_BACKUP_SETUP.md
+
+# Kismet Database Files
+*.kismet
+*.kismetdb
+*.kismet-journal
+kismet_logs/
+
+# Backup and Temporary Files
+*.bak
+*.backup
+*.tmp
+*.temp
+.backup/
+tmp/
+temp/
+
+# System Service Files
+*.service
+*.timer
+
+# Shell Scripts (except essential ones)
+backup_to_network.sh
+remote_processor.py
+
+# Test and Development Files
+test_*.py
+*_test.py
+*.test
+
+# Configuration Backups
+config_backup*.json
+config_sanitized*.json
+
+# Archive Directories
+docs_archive/
+old_scripts/
+legacy/
+
+# Ignore Lists (if they contain sensitive data)
+ignore_lists/*.bak
+ignore_lists/*.tmp
