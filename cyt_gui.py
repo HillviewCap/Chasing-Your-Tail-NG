@@ -23,13 +23,32 @@ class CYTGui:
     def __init__(self):
         self.root = tk.Tk()
         
-        # Load config later when needed
+        # Load config and credentials
         self.config = None
         self.credential_manager = None
+        self.load_config_and_credentials()
         
         self.setup_ui()
         self.running_processes = {}
         self.update_status()
+    
+    def load_config_and_credentials(self):
+        """Load configuration and initialize credential manager"""
+        try:
+            # Load config
+            with open('config.json', 'r') as f:
+                self.config = json.load(f)
+            
+            # Set test mode password for credential manager if not already set
+            if os.environ.get('CYT_TEST_MODE') == 'true' and not os.environ.get('CYT_MASTER_PASSWORD'):
+                os.environ['CYT_MASTER_PASSWORD'] = 'test_password_123'
+            
+            # Initialize credential manager
+            from secure_credentials import SecureCredentialManager
+            self.credential_manager = SecureCredentialManager()
+        except Exception as e:
+            print(f"Warning: Could not initialize credentials: {e}")
+            # Continue without credentials
         
     def setup_ui(self):
         """Setup the enhanced UI"""
@@ -270,6 +289,26 @@ class CYTGui:
         )
         self.quit_btn.pack(side=tk.RIGHT)
         
+        # Add third row for additional controls
+        third_row = tk.Frame(controls_frame, bg='#2a2a2a')
+        third_row.pack(fill=tk.X, pady=(10, 0))
+        
+        # WiGLE setup button
+        self.wigle_btn = tk.Button(
+            third_row,
+            text="🔐 WiGLE\nSetup",
+            font=('Arial', 9, 'bold'),
+            width=12,
+            height=2,
+            fg='#ffffff',
+            bg='#17a2b8',
+            activebackground='#138496',
+            relief='raised',
+            bd=3,
+            command=self.wigle_setup_threaded
+        )
+        self.wigle_btn.pack(side=tk.LEFT, padx=(0, 10))
+        
     def create_log_section(self, parent):
         """Create log output section"""
         log_frame = tk.LabelFrame(
@@ -343,15 +382,20 @@ class CYTGui:
         # Check credentials
         if self.credential_manager:
             try:
+                # In test mode, we can check if token exists without password
                 token = self.credential_manager.get_wigle_token()
                 if token:
-                    self.creds_status.config(text="✅ Credentials: Encrypted", fg='#28a745')
+                    self.creds_status.config(text="✅ WiGLE: Configured", fg='#28a745')
                 else:
-                    self.creds_status.config(text="⚠️ Credentials: Missing", fg='#ffaa00')
-            except:
-                self.creds_status.config(text="❌ Credentials: Error", fg='#dc3545')
+                    self.creds_status.config(text="⚠️ WiGLE: Not configured", fg='#ffaa00')
+            except Exception as e:
+                # This is normal if no credentials exist or wrong password
+                if "decrypt" in str(e).lower() or "Invalid" in str(e):
+                    self.creds_status.config(text="🔐 WiGLE: Secured", fg='#17a2b8')
+                else:
+                    self.creds_status.config(text="⚠️ WiGLE: Not configured", fg='#ffaa00')
         else:
-            self.creds_status.config(text="⚠️ Credentials: Optional", fg='#ffaa00')
+            self.creds_status.config(text="⚠️ WiGLE: Not initialized", fg='#ffaa00')
             
     def check_kismet_running(self):
         """Check if Kismet is running"""
@@ -657,6 +701,77 @@ class CYTGui:
             self.log_message(f"❌ Error analyzing logs: {e}")
         finally:
             self.analyze_btn.config(state='normal', text='📈 Analyze\nLogs')
+    
+    def wigle_setup_threaded(self):
+        """Run WiGLE setup in background"""
+        self.log_message("🔐 Starting WiGLE API setup...")
+        self.wigle_btn.config(state='disabled', text='Setting up...')
+        threading.Thread(target=self._wigle_setup_background, daemon=True).start()
+    
+    def _wigle_setup_background(self):
+        """Background WiGLE setup"""
+        try:
+            # Check current status first
+            self.log_message("📊 Checking current WiGLE configuration...")
+            
+            result = subprocess.run(
+                ['python3', './wigle_manager.py', '--status'],
+                capture_output=True,
+                text=True,
+                timeout=30
+            )
+            
+            if result.stdout:
+                # Parse status output
+                lines = result.stdout.split('\n')
+                for line in lines:
+                    if 'Token found in secure storage' in line:
+                        self.log_message("✅ WiGLE token already configured")
+                        self.log_message("ℹ️  Run 'python3 wigle_manager.py --setup' in terminal to update")
+                    elif 'No token in secure storage' in line:
+                        self.log_message("⚠️  No WiGLE token configured")
+                        self.log_message("ℹ️  Run 'python3 wigle_manager.py --setup' in terminal to configure")
+                    elif 'Token found in config.json' in line:
+                        self.log_message("⚠️  Token found in config.json (INSECURE!)")
+                        self.log_message("ℹ️  Run 'python3 wigle_manager.py --migrate' in terminal to secure it")
+                    elif 'Token valid' in line:
+                        self.log_message("✅ Token is valid and working")
+                    elif 'Invalid token' in line:
+                        self.log_message("❌ Token is invalid - reconfiguration needed")
+            
+            # Test the token if configured
+            if self.credential_manager:
+                try:
+                    token = self.credential_manager.get_wigle_token()
+                    if token:
+                        self.log_message("🔍 Testing WiGLE API connection...")
+                        result = subprocess.run(
+                            ['python3', './wigle_manager.py', '--test'],
+                            capture_output=True,
+                            text=True,
+                            timeout=30
+                        )
+                        if 'Token valid' in result.stdout:
+                            self.log_message("✅ WiGLE API connection successful!")
+                        else:
+                            self.log_message("❌ WiGLE API test failed")
+                except Exception as e:
+                    self.log_message(f"⚠️  Could not test token: {e}")
+            
+            self.log_message("")
+            self.log_message("📝 WiGLE Setup Instructions:")
+            self.log_message("1. Open a terminal window")
+            self.log_message("2. Run: python3 wigle_manager.py --setup")
+            self.log_message("3. Follow the interactive prompts")
+            self.log_message("4. Return here and click 'Check System Status' to verify")
+            
+            # Update status indicators
+            self.update_status()
+            
+        except Exception as e:
+            self.log_message(f"❌ Error checking WiGLE setup: {e}")
+        finally:
+            self.wigle_btn.config(state='normal', text='🔐 WiGLE\nSetup')
     
     def surveillance_analysis_threaded(self):
         """Run surveillance analysis in background"""
