@@ -99,79 +99,166 @@ class SurveillanceAnalyzer:
                 location_id = self.gps_tracker.add_gps_reading(lat, lon, location_name=name)
                 print(f"   📍 {name}: {lat:.4f}, {lon:.4f} -> {location_id}")
         else:
-            # Extract GPS coordinates from all Kismet databases
-            print("🛰️ Extracting GPS coordinates from Kismet databases...")
+            # Extract REAL GPS trail from snapshots table (not device averages)
+            print("🛰️ Extracting GPS breadcrumb trail from Kismet databases...")
             try:
                 import sqlite3
-                all_gps_coords = []
+                import math
+                all_gps_snapshots = []
                 
+                # Collect GPS snapshots from all databases
                 for db_file in db_files_to_process:
                     try:
                         conn = sqlite3.connect(db_file)
                         cursor = conn.cursor()
                         
-                        # Get GPS locations with timestamps from this database
+                        # Get ACTUAL GPS trail from snapshots table
                         cursor.execute("""
-                            SELECT DISTINCT avg_lat, avg_lon, first_time
-                            FROM devices 
-                            WHERE avg_lat != 0 AND avg_lon != 0 
-                            ORDER BY first_time
+                            SELECT lat, lon, ts_sec
+                            FROM snapshots 
+                            WHERE lat != 0 AND lon != 0 
+                            ORDER BY ts_sec
                         """)
                         
-                        db_coords = cursor.fetchall()
-                        conn.close()
+                        db_snapshots = cursor.fetchall()
                         
-                        if db_coords:
-                            print(f"   📁 {os.path.basename(db_file)}: {len(db_coords)} GPS locations")
-                            all_gps_coords.extend(db_coords)
+                        if db_snapshots:
+                            print(f"   📁 {os.path.basename(db_file)}: {len(db_snapshots)} GPS snapshots")
+                            all_gps_snapshots.extend(db_snapshots)
+                        
+                        conn.close()
                         
                     except Exception as e:
                         print(f"   ❌ Error reading {os.path.basename(db_file)}: {e}")
                         continue
                 
-                if all_gps_coords:
-                    # Sort all coordinates by timestamp and deduplicate nearby points
-                    all_gps_coords.sort(key=lambda x: x[2])  # Sort by timestamp
+                if all_gps_snapshots:
+                    # Sort all snapshots by timestamp
+                    all_gps_snapshots.sort(key=lambda x: x[2])
+                    print(f"📍 Total GPS snapshots: {len(all_gps_snapshots)}")
                     
+                    # Cluster GPS points into locations (stationary periods)
                     gps_data = []
-                    prev_lat, prev_lon = None, None
+                    self.gps_clusters = []  # Store clusters for device correlation
+                    
+                    current_cluster = []
+                    cluster_center_lat = None
+                    cluster_center_lon = None
                     location_counter = 1
                     
-                    for lat, lon, timestamp in all_gps_coords:
-                        # Skip if too close to previous point (within ~50m)
-                        if prev_lat and prev_lon:
-                            import math
-                            distance = math.sqrt((lat - prev_lat)**2 + (lon - prev_lon)**2) * 111000  # rough meters
-                            if distance < 50:
-                                continue
-                        
-                        location_name = f"Location_{location_counter}"
-                        location_id = self.gps_tracker.add_gps_reading(lat, lon, location_name=location_name)
-                        print(f"   📍 {location_name}: {lat:.6f}, {lon:.6f}")
-                        gps_data.append((lat, lon, location_name))
-                        
-                        prev_lat, prev_lon = lat, lon
-                        location_counter += 1
+                    # Clustering parameters
+                    CLUSTER_RADIUS_M = 100  # Consider same location if within 100m
+                    MIN_CLUSTER_DURATION = 30  # Minimum 30 seconds to be considered a stop
                     
-                    print(f"🛰️ Total unique GPS locations: {len(gps_data)}")
+                    for lat, lon, timestamp in all_gps_snapshots:
+                        if not current_cluster:
+                            # Start new cluster
+                            current_cluster = [(lat, lon, timestamp)]
+                            cluster_center_lat = lat
+                            cluster_center_lon = lon
+                        else:
+                            # Check distance from cluster center
+                            distance = math.sqrt(
+                                (lat - cluster_center_lat)**2 + 
+                                (lon - cluster_center_lon)**2
+                            ) * 111000  # Rough conversion to meters
+                            
+                            if distance <= CLUSTER_RADIUS_M:
+                                # Add to current cluster
+                                current_cluster.append((lat, lon, timestamp))
+                                # Update cluster center (running average)
+                                cluster_center_lat = sum(p[0] for p in current_cluster) / len(current_cluster)
+                                cluster_center_lon = sum(p[1] for p in current_cluster) / len(current_cluster)
+                            else:
+                                # Check if cluster is significant (duration check)
+                                cluster_duration = current_cluster[-1][2] - current_cluster[0][2]
+                                
+                                if cluster_duration >= MIN_CLUSTER_DURATION and len(current_cluster) >= 3:
+                                    # This is a significant location (stayed for 30+ seconds)
+                                    location_name = f"Location_{location_counter}"
+                                    
+                                    # Store cluster info for device correlation
+                                    self.gps_clusters.append({
+                                        'name': location_name,
+                                        'lat': cluster_center_lat,
+                                        'lon': cluster_center_lon,
+                                        'start_time': current_cluster[0][2],
+                                        'end_time': current_cluster[-1][2],
+                                        'points': len(current_cluster)
+                                    })
+                                    
+                                    # Add to GPS tracker
+                                    location_id = self.gps_tracker.add_gps_reading(
+                                        cluster_center_lat, 
+                                        cluster_center_lon, 
+                                        location_name=location_name
+                                    )
+                                    
+                                    duration_min = cluster_duration / 60
+                                    print(f"   📍 {location_name}: {cluster_center_lat:.6f}, {cluster_center_lon:.6f} "
+                                          f"({duration_min:.1f} min, {len(current_cluster)} points)")
+                                    
+                                    gps_data.append((cluster_center_lat, cluster_center_lon, location_name))
+                                    location_counter += 1
+                                
+                                # Start new cluster
+                                current_cluster = [(lat, lon, timestamp)]
+                                cluster_center_lat = lat
+                                cluster_center_lon = lon
+                    
+                    # Handle last cluster
+                    if current_cluster:
+                        cluster_duration = current_cluster[-1][2] - current_cluster[0][2]
+                        if cluster_duration >= MIN_CLUSTER_DURATION and len(current_cluster) >= 3:
+                            location_name = f"Location_{location_counter}"
+                            
+                            self.gps_clusters.append({
+                                'name': location_name,
+                                'lat': cluster_center_lat,
+                                'lon': cluster_center_lon,
+                                'start_time': current_cluster[0][2],
+                                'end_time': current_cluster[-1][2],
+                                'points': len(current_cluster)
+                            })
+                            
+                            location_id = self.gps_tracker.add_gps_reading(
+                                cluster_center_lat, 
+                                cluster_center_lon, 
+                                location_name=location_name
+                            )
+                            
+                            duration_min = cluster_duration / 60
+                            print(f"   📍 {location_name}: {cluster_center_lat:.6f}, {cluster_center_lon:.6f} "
+                                  f"({duration_min:.1f} min, {len(current_cluster)} points)")
+                            
+                            gps_data.append((cluster_center_lat, cluster_center_lon, location_name))
+                    
+                    print(f"🛰️ Detected {len(gps_data)} stationary locations from GPS trail")
+                    
+                    # Store all GPS snapshots for device correlation
+                    self.all_gps_snapshots = all_gps_snapshots
+                    
                 else:
                     print("⚠️ No GPS coordinates found in any Kismet database - using single location mode")
                     location_id = "unknown_location"
+                    self.gps_clusters = []
+                    self.all_gps_snapshots = []
                     
             except Exception as e:
                 print(f"❌ Error extracting GPS from Kismet: {e}")
                 print("⚠️ Using single location mode")
                 location_id = "unknown_location"
+                self.gps_clusters = []
+                self.all_gps_snapshots = []
         
-        # Load device appearances from Kismet databases
-        print("📡 Loading device appearances from Kismet databases...")
+        # Load device appearances from Kismet databases with proper GPS correlation
+        print("📡 Loading device appearances and correlating with GPS locations...")
         total_count = 0
         
-        if gps_data:
-            # Load devices from all databases, associating them with GPS locations
-            primary_location = "Location_1"  # Use the first/primary location
+        if gps_data and hasattr(self, 'gps_clusters'):
+            # Load devices and correlate with actual GPS locations using timestamps
             for db_file in db_files_to_process:
-                db_count = self._load_appearances_with_gps(db_file, primary_location)
+                db_count = self._load_appearances_with_proper_gps(db_file)
                 print(f"   📁 {os.path.basename(db_file)}: {db_count} device appearances")
                 total_count += db_count
         else:
@@ -326,6 +413,304 @@ class SurveillanceAnalyzer:
             json.dump(serializable_results, f, indent=2)
         
         print(f"📊 Results exported to JSON: {output_file}")
+    
+    def _load_appearances_with_proper_gps(self, db_path: str) -> int:
+        """Load device appearances and correlate with GPS locations based on timestamps"""
+        import sqlite3
+        import json
+        
+        try:
+            with sqlite3.connect(db_path) as conn:
+                cursor = conn.cursor()
+                
+                # First try to get precise GPS from packets table
+                print(f"      Attempting precise GPS correlation using packets table...")
+                cursor.execute("""
+                    SELECT COUNT(*) FROM packets 
+                    WHERE lat != 0 AND lon != 0
+                """)
+                packet_gps_count = cursor.fetchone()[0]
+                
+                if packet_gps_count > 0:
+                    print(f"      Found {packet_gps_count} packets with GPS data - using precise correlation")
+                    # Use packets table for precise correlation
+                    return self._load_with_packet_gps(conn, db_path)
+                else:
+                    print(f"      No packet GPS data - using timestamp-based correlation")
+                
+                # Fall back to timestamp-based correlation
+                cursor.execute("""
+                    SELECT devmac, first_time, last_time, type, device 
+                    FROM devices 
+                    WHERE last_time > 0
+                    ORDER BY last_time DESC
+                """)
+                
+                rows = cursor.fetchall()
+                count = 0
+                location_counts = {}
+                
+                for row in rows:
+                    mac, first_time, last_time, device_type, device_json = row
+                    
+                    # Find which location this device was detected at
+                    location_id = self._find_location_for_timestamp(first_time)
+                    
+                    if location_id not in location_counts:
+                        location_counts[location_id] = 0
+                    location_counts[location_id] += 1
+                    
+                    # Extract SSIDs from device JSON
+                    ssids_probed = []
+                    try:
+                        device_data = json.loads(device_json)
+                        dot11_device = device_data.get('dot11.device', {})
+                        if dot11_device:
+                            probe_record = dot11_device.get('dot11.device.last_probed_ssid_record', {})
+                            ssid = probe_record.get('dot11.probedssid.ssid')
+                            if ssid:
+                                ssids_probed = [ssid]
+                    except (json.JSONDecodeError, KeyError):
+                        pass
+                    
+                    # Add to surveillance detector with proper location
+                    self.detector.add_device_appearance(
+                        mac=mac,
+                        timestamp=first_time,
+                        location_id=location_id,
+                        ssids_probed=ssids_probed,
+                        device_type=device_type
+                    )
+                    
+                    # Also add to GPS tracker with the correct location
+                    if hasattr(self.gps_tracker, 'location_sessions'):
+                        for session in self.gps_tracker.location_sessions:
+                            if session.session_id == location_id:
+                                old_location = self.gps_tracker.current_location
+                                self.gps_tracker.current_location = session
+                                self.gps_tracker.add_device_at_current_location(mac)
+                                self.gps_tracker.current_location = old_location
+                                break
+                    
+                    count += 1
+                
+                # Report device distribution across locations
+                if location_counts:
+                    print(f"      Device distribution:")
+                    for loc_id, loc_count in sorted(location_counts.items()):
+                        if loc_id != 'in_transit':
+                            print(f"        • {loc_id}: {loc_count} devices")
+                    if 'in_transit' in location_counts:
+                        print(f"        • In transit: {location_counts['in_transit']} devices")
+                
+                logger.info(f"Loaded {count} device appearances from {db_path}")
+                return count
+                
+        except Exception as e:
+            logger.error(f"Error loading from Kismet database: {e}")
+            return 0
+    
+    def _find_location_for_timestamp(self, timestamp: int) -> str:
+        """Find which GPS location a device was detected at based on timestamp"""
+        if not hasattr(self, 'gps_clusters') or not self.gps_clusters:
+            return "unknown_location"
+        
+        # Check if timestamp falls within any cluster
+        for cluster in self.gps_clusters:
+            if cluster['start_time'] <= timestamp <= cluster['end_time']:
+                return cluster['name']
+        
+        # If not in a cluster, it was detected while in transit
+        # Find the nearest cluster
+        min_diff = float('inf')
+        nearest_location = "in_transit"
+        
+        for cluster in self.gps_clusters:
+            # Check distance to cluster time window
+            if timestamp < cluster['start_time']:
+                diff = cluster['start_time'] - timestamp
+            elif timestamp > cluster['end_time']:
+                diff = timestamp - cluster['end_time']
+            else:
+                diff = 0
+            
+            if diff < min_diff:
+                min_diff = diff
+                # If within 5 minutes of a cluster, associate with that location
+                if diff < 300:  # 5 minutes
+                    nearest_location = cluster['name']
+        
+        return nearest_location
+    
+    def _load_with_packet_gps(self, conn, db_path: str) -> int:
+        """Load devices using precise GPS from packets table"""
+        import json
+        cursor = conn.cursor()
+        
+        # Get devices with their exact GPS locations from packets
+        cursor.execute("""
+            SELECT DISTINCT 
+                d.devmac, 
+                d.first_time,
+                d.type, 
+                d.device,
+                p.lat,
+                p.lon,
+                p.ts_sec
+            FROM devices d
+            JOIN packets p ON (
+                d.devmac = p.sourcemac OR 
+                d.devmac = p.destmac OR 
+                d.devmac = p.transmac
+            )
+            WHERE p.lat != 0 AND p.lon != 0
+                AND d.last_time > 0
+            GROUP BY d.devmac
+            ORDER BY p.ts_sec
+        """)
+        
+        rows = cursor.fetchall()
+        count = 0
+        location_counts = {}
+        processed_macs = set()
+        
+        for row in rows:
+            mac, first_time, device_type, device_json, lat, lon, timestamp = row
+            
+            # Skip if we've already processed this MAC
+            if mac in processed_macs:
+                continue
+            processed_macs.add(mac)
+            
+            # Find which location cluster this GPS point belongs to
+            location_id = self._find_location_for_gps(lat, lon, timestamp)
+            
+            if location_id not in location_counts:
+                location_counts[location_id] = 0
+            location_counts[location_id] += 1
+            
+            # Extract SSIDs
+            ssids_probed = []
+            try:
+                device_data = json.loads(device_json)
+                dot11_device = device_data.get('dot11.device', {})
+                if dot11_device:
+                    probe_record = dot11_device.get('dot11.device.last_probed_ssid_record', {})
+                    ssid = probe_record.get('dot11.probedssid.ssid')
+                    if ssid:
+                        ssids_probed = [ssid]
+            except (json.JSONDecodeError, KeyError):
+                pass
+            
+            # Add device appearance with precise location
+            self.detector.add_device_appearance(
+                mac=mac,
+                timestamp=timestamp,
+                location_id=location_id,
+                ssids_probed=ssids_probed,
+                device_type=device_type
+            )
+            
+            count += 1
+        
+        # Also load devices that don't have packet GPS data
+        cursor.execute("""
+            SELECT devmac, first_time, last_time, type, device
+            FROM devices
+            WHERE devmac NOT IN (
+                SELECT DISTINCT d.devmac
+                FROM devices d
+                JOIN packets p ON (
+                    d.devmac = p.sourcemac OR 
+                    d.devmac = p.destmac OR 
+                    d.devmac = p.transmac
+                )
+                WHERE p.lat != 0 AND p.lon != 0
+            )
+            AND last_time > 0
+        """)
+        
+        no_gps_devices = cursor.fetchall()
+        
+        for row in no_gps_devices:
+            mac, first_time, last_time, device_type, device_json = row
+            
+            # Use timestamp-based correlation for devices without packet GPS
+            location_id = self._find_location_for_timestamp(first_time)
+            
+            if location_id not in location_counts:
+                location_counts[location_id] = 0
+            location_counts[location_id] += 1
+            
+            # Extract SSIDs
+            ssids_probed = []
+            try:
+                device_data = json.loads(device_json)
+                dot11_device = device_data.get('dot11.device', {})
+                if dot11_device:
+                    probe_record = dot11_device.get('dot11.device.last_probed_ssid_record', {})
+                    ssid = probe_record.get('dot11.probedssid.ssid')
+                    if ssid:
+                        ssids_probed = [ssid]
+            except (json.JSONDecodeError, KeyError):
+                pass
+            
+            self.detector.add_device_appearance(
+                mac=mac,
+                timestamp=first_time,
+                location_id=location_id,
+                ssids_probed=ssids_probed,
+                device_type=device_type
+            )
+            
+            count += 1
+        
+        # Report distribution
+        if location_counts:
+            print(f"      Device distribution across locations:")
+            for loc_id, loc_count in sorted(location_counts.items()):
+                if loc_id != 'in_transit':
+                    print(f"        • {loc_id}: {loc_count} devices")
+            if 'in_transit' in location_counts:
+                print(f"        • In transit: {location_counts['in_transit']} devices")
+        
+        return count
+    
+    def _find_location_for_gps(self, lat: float, lon: float, timestamp: int) -> str:
+        """Find which location cluster a GPS coordinate belongs to"""
+        import math
+        
+        if not hasattr(self, 'gps_clusters') or not self.gps_clusters:
+            return "unknown_location"
+        
+        # First check if it's within time window of any cluster
+        for cluster in self.gps_clusters:
+            if cluster['start_time'] <= timestamp <= cluster['end_time']:
+                # Check if GPS is close to cluster center
+                distance = math.sqrt(
+                    (lat - cluster['lat'])**2 + 
+                    (lon - cluster['lon'])**2
+                ) * 111000  # Convert to meters
+                
+                if distance <= 200:  # Within 200m of cluster center
+                    return cluster['name']
+        
+        # Not in any cluster time window, find nearest by distance
+        min_distance = float('inf')
+        nearest_location = "in_transit"
+        
+        for cluster in self.gps_clusters:
+            distance = math.sqrt(
+                (lat - cluster['lat'])**2 + 
+                (lon - cluster['lon'])**2
+            ) * 111000
+            
+            if distance < min_distance:
+                min_distance = distance
+                if distance <= 500:  # Within 500m, likely same location
+                    nearest_location = cluster['name']
+        
+        return nearest_location
     
     def _load_appearances_with_gps(self, db_path: str, location_id: str) -> int:
         """Load device appearances and register them with GPS tracker"""
